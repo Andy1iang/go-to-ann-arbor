@@ -142,3 +142,16 @@ test('a citation arriving before progress evaluation wins over a same-step finis
   f.session.postPhysics(0.05, 3, f.context);
   assert.equal(f.events.findLast(e => e[0] === 'end')[1].place, null);
 });
+
+test('a wrecked rival retires once and cannot keep advancing as a ghost car', () => {
+  const f = fixture(); f.start(); f.session.prePhysics(3, f.context);
+  f.opponents[0].edge = null;
+  f.session.postPhysics(0.05, 3, f.context);
+  assert.equal(f.session.snapshot().opponents[0].progress.disabled, true);
+  assert.deepEqual(f.events.filter(e => e[0] === 'release'), [['release', [f.opponents[0]]]]);
+  f.opponents[0].z = 110;
+  f.session.postPhysics(0.05, 3.05, f.context);
+  assert.equal(f.session.snapshot().opponents[0].progress.finishedAt, null);
+  f.session.cancel('reset');
+  assert.deepEqual(f.events.filter(e => e[0] === 'release'), [['release', [f.opponents[0]]], ['release', [f.opponents[1]]]]);
+});

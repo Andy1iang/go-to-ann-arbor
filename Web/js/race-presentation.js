@@ -25,7 +25,7 @@ export function raceOverlayData(snapshot) {
     path: course.path,
     completedThrough: previous?.pathIndex ?? 0,
     next, preview, finish: course.checkpoints[count - 1],
-    rivals: snapshot.opponents.filter(opponent => opponent.progress.finishedAt == null),
+    rivals: snapshot.opponents.filter(opponent => opponent.progress.finishedAt == null && !opponent.progress.disabled),
     label: raceProgressLabel(course, passed),
   };
 }

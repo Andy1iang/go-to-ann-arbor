@@ -53,3 +53,9 @@ test('completed races and clear snapshots produce no active checkpoint', () => {
   assert.equal(overlay.preview, null);
   assert.equal(raceOverlayData(null), null);
 });
+
+test('a retired rival loses its map marker before the race ends', () => {
+  const state = snapshot(0);
+  state.opponents[0].progress.disabled = true;
+  assert.deepEqual(raceOverlayData(state).rivals, []);
+});

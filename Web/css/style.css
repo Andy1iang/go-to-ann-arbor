@@ -1835,8 +1835,5 @@ body.hud-minimized .hud-bottom-left:has(#wanted-stars.show) > :not(#wanted-stars
 .race-hud.show { display: block; }
 .race-arrow { color: #49f5ff; font-size: 35px; line-height: 1; transform-origin: center; }
 .race-countdown { font-size: 34px; color: #fff; }
-.race-rival { display: none; position: fixed; z-index: 8; transform: translate(-50%, -100%); pointer-events: none; color: white; font: 700 11px/1 system-ui, sans-serif; white-space: nowrap; text-align: center; text-shadow: 0 1px 3px #000, 0 0 5px #000; }
-.race-rival.show { display: block; }
-.race-rival span { display: block; color: #ff8f83; font-size: 13px; }
-body.hud-minimized .race-hud, body.hud-minimized .race-rival, body:has(.fullmap-modal:not(.hidden)) .race-hud, body:has(.fullmap-modal:not(.hidden)) .race-rival { display: none; }
+body.hud-minimized .race-hud, body:has(.fullmap-modal:not(.hidden)) .race-hud { display: none; }
 @media (max-width: 820px) { .race-hud { bottom: 76px; } }

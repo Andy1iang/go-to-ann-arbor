@@ -31,3 +31,37 @@ test('checkpoint transforms reach their world position when scene updates are fr
   }
   assert.equal(scene.children.length, 0, 'checkpoint meshes must be removed on disposal');
 });
+
+test('rival arrows follow actual world positions and disappear on retirement', () => {
+  const previousDocument = globalThis.document;
+  globalThis.document = { getElementById: () => null, body: { classList: { contains: () => false } } };
+  const scene = new THREE.Scene();
+  scene.matrixWorldAutoUpdate = false;
+  const map = { setRaceOverlay() {}, isFullMapOpen: false };
+  const view = createRaceView({ scene, cameraSystem: {}, mapSystem: map });
+  try {
+    const cp = { x: 0, y: 0, z: 100, dx: 0, dz: 1, halfWidth: 6, height: 6 };
+    const rival = { position: { x: 30, y: 12, z: 50 }, progress: { finishedAt: null } };
+    const state = { course: { laps: 1, path: [cp], checkpoints: [cp] }, player: { position: cp, progress: { passed: 0 } }, opponents: [rival], state: 'racing', place: 2 };
+    view.update(state);
+    const marker = scene.getObjectByName('RaceRivalMarker1');
+    assert.equal(marker.visible, true);
+    assert.equal(marker.material.depthTest, true, 'buildings must occlude the arrow along with the car');
+    let position = new THREE.Vector3().setFromMatrixPosition(marker.matrixWorld);
+    assert.equal(position.x, 30); assert.equal(position.z, 50);
+    assert.ok(position.y > 14, 'arrow stays above the rival roof');
+    rival.position = { x: 60, y: 15, z: 90 };
+    view.update(state);
+    position = new THREE.Vector3().setFromMatrixPosition(marker.matrixWorld);
+    assert.equal(position.x, 60); assert.equal(position.z, 90);
+    map.isFullMapOpen = true; view.update(state);
+    assert.equal(marker.visible, false);
+    map.isFullMapOpen = false;
+    rival.progress.disabled = true; view.update(state);
+    assert.equal(marker.visible, false);
+  } finally {
+    view.dispose();
+    globalThis.document = previousDocument;
+  }
+  assert.equal(scene.children.length, 0);
+});

@@ -83,6 +83,7 @@ export function rankRacers(course, racers) {
       if (bf == null) return -1;
       if (af !== bf) return af - bf;
     }
+    if (!!a.progress.disabled !== !!b.progress.disabled) return a.progress.disabled ? 1 : -1;
     return b.progress.passed - a.progress.passed || segmentProgress(course, b) - segmentProgress(course, a) || String(a.id).localeCompare(String(b.id));
   });
 }

@@ -82,7 +82,13 @@ export function createRaceSession({ lockPlayer, lockOpponents, releaseOpponents,
     const active = race;
     for (const racer of [active.player, ...active.opponents]) {
       const position = racerPosition(racer.entity);
-      if (active.state === 'racing') racer.progress = advanceProgress(active.course, racer.progress, racer.previous, position, time, dt);
+      // A wreck or a car taken out of traffic no longer has a physical racing
+      // body. Retire its role instead of leaving a marker at its last location.
+      if (racer !== active.player && 'edge' in racer.entity && !racer.entity.edge && racer.progress.finishedAt == null) {
+        racer.progress = { ...racer.progress, disabled: true };
+        release([racer]);
+      }
+      if (active.state === 'racing' && !racer.progress.disabled) racer.progress = advanceProgress(active.course, racer.progress, racer.previous, position, time, dt);
       racer.previous = position;
     }
     // Resolve everyone in this step before ranking the player, including bots

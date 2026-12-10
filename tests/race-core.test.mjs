@@ -112,3 +112,11 @@ test('substep finishing time determines place before stable identity', () => {
   ];
   assert.deepEqual(rankRacers(course(), racers).map((r) => r.id), ['z', 'a', 'unfinished']);
 });
+
+test('a disabled rival ranks behind a racer still competing', () => {
+  const racers = [
+    { id: 'wreck', progress: { passed: 1, finishedAt: null, disabled: true }, position: point(199) },
+    { id: 'player', progress: { passed: 0, finishedAt: null }, position: point(90) },
+  ];
+  assert.equal(rankRacers(course(), racers)[0].id, 'player');
+});

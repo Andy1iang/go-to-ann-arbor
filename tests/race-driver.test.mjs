@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { raceTargetSpeed, chooseRaceMove } from '../Web/js/race-driver.js';
+import { raceTargetSpeed, chooseRaceMove, raceOpponentEligible, makeRaceDriver } from '../Web/js/race-driver.js';
 
 test('race pace stays attainable in a slow player car', () => {
   const speed = raceTargetSpeed({ playerTopSpeed: 15, baseSpeed: 60, gap: 0, curvature: 0 });
@@ -54,4 +54,34 @@ test('a large lead slows a rival while a deficit only grants bounded catch-up', 
   assert.ok(pace(500) < pace(0));
   assert.ok(pace(-500) > pace(0));
   assert.ok(pace(-500) < 30);
+});
+
+test('race selection rejects stationary and specialist roles, including off-duty police', () => {
+  assert.equal(raceOpponentEligible({}), true);
+  for (const flag of ['parked', 'homing', 'chase', 'cruiser', 'ambulance', 'held', 'reserve', 'moto', 'riderOff']) {
+    assert.equal(raceOpponentEligible({ [flag]: true }), false, flag);
+  }
+  assert.equal(raceOpponentEligible({ race: {} }), false);
+  assert.equal(raceOpponentEligible({ race: {} }, true), true);
+  assert.equal(raceOpponentEligible({ race: {}, held: true }, true), false);
+});
+
+test('aggressive race settings preserve the shared traffic driver and physical braking limits', () => {
+  const base = Object.freeze({ a: 2, T: 1.5, s0: 2, aLat: 3, grip: 8, b: 3, bMax: 9 });
+  const race = makeRaceDriver(base);
+  assert.notEqual(race, base);
+  assert.ok(race.a > base.a && race.T < base.T && race.s0 < base.s0);
+  assert.ok(race.aLat > base.aLat && race.aLat <= base.grip);
+  assert.equal(race.bMax, base.bMax);
+  assert.equal(race.grip, base.grip);
+  assert.equal(base.T, 1.5);
+});
+
+test('rival pace varies while both cars remain within the player speed limit', () => {
+  const speed = pace => raceTargetSpeed({ playerTopSpeed: 30, baseSpeed: 30, gap: 0, pace });
+  assert.ok(speed(0.95) < speed(1.05));
+  assert.ok(speed(1.05) < 30);
+  assert.equal(speed(100), speed(1.05), 'random pace cannot grant arbitrary speed');
+  const fleetSpeed = pace => raceTargetSpeed({ playerTopSpeed: 34, baseSpeed: 11.8, gap: 0, pace });
+  assert.ok(fleetSpeed(0.95) < fleetSpeed(1.05), 'variation also applies when the fleet car speed sets the limit');
 });

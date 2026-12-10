@@ -131,7 +131,7 @@ If an opponent gets stuck, use bounded steering or reversing recovery through th
 
 Place both opponents ahead of the player, preferably offset across available lanes. Stagger them when the road is narrow. Never force three cars abreast onto a road that cannot fit them.
 
-Show a small, high-contrast downward indicator above each opponent, with a stable label such as **Rival 1** and **Rival 2**. Keep labels readable without covering large parts of the view. Add matching rival marks to the race map overlay. Remove all race marks when that car's racing role ends.
+Show a small, high-contrast downward arrow anchored in 3D above each opponent. It follows the physical car, scales naturally with distance, and is occluded by buildings along with the car. Add rival marks to the race map overlay. Remove all race marks when that car finishes, is wrecked, or otherwise leaves its racing role.
 
 ### Position and finishing order
 

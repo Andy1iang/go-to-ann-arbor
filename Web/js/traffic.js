@@ -1,4 +1,4 @@
-import { raceTargetSpeed, chooseRaceMove } from './race-driver.js';
+import { raceTargetSpeed, chooseRaceMove, raceOpponentEligible, makeRaceDriver } from './race-driver.js';
 import { TIER, XBOX } from './device-tier.js';
 import * as THREE from 'three/webgpu';
 import { buildRoadNetwork, CROSSWALK } from './road-network.js';
@@ -1001,7 +1001,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
   const CLASS_MPH = [55, 35, 30, 30, 25, 30, 25];
   const vWant = (v) => {
     const e = v.edge;
-    if (v.race) return raceTargetSpeed({ playerTopSpeed: v.race.playerTopSpeed, gap: v.race.gap || 0, baseSpeed: v.race.playerTopSpeed });
+    if (v.race) return raceTargetSpeed({ playerTopSpeed: v.race.playerTopSpeed, gap: v.race.gap || 0, baseSpeed: v.v0, pace: v.race.pace });
     if (v.curb) return v.curbSpeed;
     if (!e || !e.general) return v.v0;
     const mph = e.mph || CLASS_MPH[e.cls ?? 4] || 25;
@@ -1452,7 +1452,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
     const pushes = phase === 'amber' && v.bold && v.speed > 6 && d < v.speed * 2.2;
     if (!v.isPolice && !v.race && (phase === 'red' || (phase === 'amber' && stoppable && !pushes)) && !rightOnRed(v, e, n, m, phase, d)) return false;
     // Lamp: at a stop sign, a full stop at the line first (once it could still stop for it), then giving way
-    if (e.control === 'stop' && !n.signal && !v.isPolice) {
+    if (e.control === 'stop' && !n.signal && !v.isPolice && !v.race) {
       if (d < 4 && v.speed < 0.6) v.stoppedAt = n;
       if (v.stoppedAt !== n && stoppable) return false;
     }
@@ -1503,14 +1503,18 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
     const routeLane = v.race?.routeLanes?.[v.race.routeIndex];
     const nextLane = v.race?.routeLanes?.[v.race.routeIndex + 1];
     const laneWorks = (lane) => v.move.out[lane] >= 0 && (nextLane == null || v.move.out[lane] === nextLane);
-    if (!laneWorks(v.lane)) {
+    // While there is room to return to the authored turn lane, passing in
+    // another legal road lane is useful even if that lane cannot make the turn.
+    const returnDistance = 35 + Math.abs((routeLane ?? v.lane) - v.lane) * 22;
+    const mustReturn = !laneWorks(v.lane) && (!v.race || e.len - v.s < returnDistance);
+    if (mustReturn) {
       const desired = routeLane != null ? routeLane : nearestLane(v.move, v.lane);
       const t = v.lane + Math.sign(desired - v.lane);
       if (laneSafe(v, t, -4)) target = t;
     } else if (v.speed > 2 || v.stillGap < 12) { // (or stood behind something left in the lane: round it)
       let best = laneAcc(v, v.lane) + 0.6;
       for (let t = v.lane - 1; t <= v.lane + 1; t += 2) {
-        if (t < 0 || t >= e.lanes.length || !laneWorks(t) || !laneSafe(v, t, -3)) continue;
+        if (t < 0 || t >= e.lanes.length || (!laneWorks(t) && (!v.race || e.len - v.s < 65 + Math.abs((routeLane ?? t) - t) * 22)) || !laneSafe(v, t, -3)) continue;
         const acc = laneAcc(v, t);
         if (acc > best) {
           best = acc;
@@ -1685,7 +1689,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
         let vt = c ? bendSpeed(v, c) : Infinity;
         const cautious = e.to.signal ? v.isPolice && phaseOf(e, v.lane) !== 'green' : e.axisIndex !== 0 || !!e.control;
         // (a cruiser chasing the player takes a red at a brisk 30 mph, its siren clearing the way, not at a crawl)
-        if (cautious) vt = Math.min(vt, v.chase ? 13 : 5);
+        if (cautious) vt = Math.min(vt, v.chase ? 13 : v.race ? 10 : 5);
         cap = Math.sqrt(vt * vt + 5 * Math.max(0, d));
       }
     } else {
@@ -4694,7 +4698,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
     if (grid.some((g) => !g.edge || g.edge.closed || g.edge !== route[0] || !Number.isInteger(g.lane) || g.edge.lanes[g.lane] == null || !Number.isFinite(g.s) || g.s < 0 || g.s > g.edge.len || !Number.isFinite(g.x) || !Number.isFinite(g.z))) return null;
     if (route.some((e, i) => e.closed || e.lanes?.[lanes[i]] == null || (i + 1 < route.length && !chooseRaceMove(e, route, i, e.moves, lanes)))) return null;
     const replacing = new Set(replaceCars);
-    const candidates = cars.filter((v) => (!v.race || replacing.has(v)) && !v.isPolice && !v.cruiser && !v.ambulance && !v.reserve && !v.trap && !v.held && !v.onTrail && !v.curb && !v.moto && !v.big && !v.tr && !v.goal && !v.riderOff && !v.freewayCar);
+    const candidates = cars.filter((v) => raceOpponentEligible(v, replacing.has(v)));
     candidates.sort(() => Math.random() - 0.5);
     for (const a of candidates) for (const b of candidates) {
       if (a === b) continue;
@@ -4721,7 +4725,12 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
     releaseRaceOpponents(checked.replaceCars);
     selected.forEach((v, i) => {
       const g = course.grid[i];
-      v.race = { routeEdges: course.routeEdges, routeLanes: course.routeLanes, routeIndex: 0, laps: course.laps || 1, playerTopSpeed, locked: true };
+      const originalDriver = v.driver, originalReaction = v.reaction;
+      v.race = { routeEdges: course.routeEdges, routeLanes: course.routeLanes, routeIndex: 0, laps: course.laps || 1, playerTopSpeed, locked: true, originalDriver, originalReaction, pace: 0.95 + Math.random() * 0.1 };
+      v.driver = makeRaceDriver(originalDriver);
+      v.reaction = Math.min(v.reaction, 0.3);
+      v.parked = false;
+      v.pullUntil = 0; v.pullOff = 0; v.readyNode = null; v.stoppedAt = null;
       place(v, g.edge, g.lane, g.s);
       v.speed = 0;
       v.race.lock = { s: v.s, lane: v.lane, yaw: v.yaw };
@@ -4733,6 +4742,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
   }
   function releaseRaceOpponents(racers) {
     for (const v of racers || []) if (v.race) {
+      const race = v.race;
+      v.driver = race.originalDriver; v.reaction = race.originalReaction;
       v.race = null;
       if (v.edge && !v.conn) v.move = chooseMove(v, false);
     }
