@@ -1,3 +1,4 @@
+import { raceOverlayData } from './race-presentation.js';
 import { GEO } from './city-geodata.js';
 import {
   ROADS,
@@ -691,6 +692,38 @@ function drawRoute(ctx, pts, toX, toY, width) {
   ctx.strokeStyle = MAP.route;
   ctx.lineWidth = width;
   ctx.stroke();
+}
+
+// The race layer is independent of the ordinary GPS route.
+function drawRaceOverlay(ctx, overlay, toX, toY, width) {
+  if (!overlay) return;
+  const { path, completedThrough, next, preview, finish, rivals } = overlay;
+  const line = (start, end, color) => {
+    if (end <= start) return;
+    ctx.beginPath();
+    for (let i = start; i <= end; i++) {
+      const p = path[i];
+      if (i === start) ctx.moveTo(toX(p.x), toY(p.z));
+      else ctx.lineTo(toX(p.x), toY(p.z));
+    }
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(4, 16, 24, 0.9)'; ctx.lineWidth = width + 3; ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
+  };
+  const split = Math.max(0, Math.min(path.length - 1, completedThrough));
+  line(0, split, 'rgba(70, 196, 205, 0.4)');
+  line(split, path.length - 1, '#49f5ff');
+  const marker = (p, color, radius) => {
+    if (!p) return;
+    ctx.beginPath(); ctx.arc(toX(p.x), toY(p.z), radius + 2, 0, Math.PI * 2);
+    ctx.fillStyle = '#071318'; ctx.fill();
+    ctx.beginPath(); ctx.arc(toX(p.x), toY(p.z), radius, 0, Math.PI * 2);
+    ctx.fillStyle = color; ctx.fill();
+  };
+  marker(finish, '#ffdd65', width + 1);
+  marker(preview, 'rgba(73,245,255,0.45)', width);
+  marker(next, '#49f5ff', width + 2);
+  for (const rival of rivals) marker(rival.position, '#ff8f83', width);
 }
 
 // Waypoint: a maize target
@@ -1533,6 +1566,8 @@ class CityMapSystem {
     ctx.textBaseline = 'alphabetic';
   }
 
+  setRaceOverlay(snapshot) { this.raceOverlay = raceOverlayData(snapshot); }
+
   // the police helicopter over the player, or null (main.js, each frame): its mark on both maps
   setPoliceHeli(at) { this.policeHeli = at || null; }
 
@@ -1721,6 +1756,8 @@ class CityMapSystem {
       }
     }
 
+    drawRaceOverlay(ctx, this.raceOverlay, toX, toY, 3);
+
     // Road work: an orange diamond at each closed block (road-work.js; set by main.js)
     for (const site of this.workSites || []) {
       const sx = toX(site.x), sy = toY(site.z);
@@ -1852,6 +1889,8 @@ class CityMapSystem {
       drawWaypoint(ctx, wx, wy, 7);
     }
 
+
+    drawRaceOverlay(ctx, this.raceOverlay, toX, toY, 4);
 
     // Road work: an orange diamond at each closed block
     for (const site of this.workSites || []) {

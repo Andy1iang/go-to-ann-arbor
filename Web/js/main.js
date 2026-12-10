@@ -57,6 +57,8 @@ import { createWireSparks } from './wire-sparks.js';
 import { createWallDebris } from './wall-debris.js';
 import { createLooseCargo } from './car-cargo.js';
 import { CityMapSystem } from './city-map.js';
+import { createRacing } from './racing.js';
+import { isRaceCar, isRaceShortcut } from './race-session.js';
 import { setupSceneCulling, updateSceneCulling, cullAlso, showShadowStandIns } from './scene-culling.js';
 import { installNodeFrameIds } from './node-frame-ids.js';
 import { loadTerrain, setPools, setOnTerrain, groundHeight, waterLevel, riverDepth, streamGround, updateGroundStreaming, putStreamedGround, streamNear, groundStreamCenter } from './terrain.js';
@@ -1023,6 +1025,7 @@ async function initApp() {
   // each box's place in the list, so one let go is found without a search (removeColliders)
   allColliders.forEach((c, i) => { c._at = i; });
   const controllerManager = new ThirdPersonControllerManager(scene, allColliders);
+  let racing = null;
   colliderManagers.push(controllerManager);
   controllerManager.knockdowns = knockdowns;
   controllerManager.wireSparks = wireSparks;
@@ -1633,6 +1636,7 @@ async function initApp() {
       { keys: ['KeyG'], pad: [BUTTON.UP], does: 'Launch boat', boat: true },
       { keys: ['KeyB'], pad: [BUTTON.B], does: 'Horn' }, { keys: ['KeyL'], pad: [BUTTON.UP], does: 'Siren', siren: true },
       { keys: ['KeyR'], pad: [BUTTON.RIGHT], does: 'Radio' }, { pad: [STICK.RIGHT], does: 'Orbit' },
+      { keys: ['KeyR'], does: 'Race', race: true },
       { keys: ['KeyX'], pad: [BUTTON.LSTICK], does: 'Look back' }],
     cyclist: [{ keys: ['KeyW', 'KeyS'], pad: [TRIGGER.RT, TRIGGER.LT], does: 'Pedal' },
       { keys: ['KeyA', 'KeyD'], pad: [STICK.LEFT], does: 'Steer' }, { keys: ['Space'], pad: [BUTTON.A], does: 'Brake' },
@@ -1773,7 +1777,7 @@ async function initApp() {
     if (mode === 'person' && fishing.active) mode = 'fishing';
     if (mode === 'person' && controllerManager.entities.person.swing) mode = 'swing';
     const pad = on.kind === 'controller';
-    const items = (controlHints[mode] || []).filter((hint) => (pad ? hint.pad : hint.keys) && !(hint.getIn && !getInWords) && !(hint.siren && !sirenCan()) && !(hint.boat && !towWords)).map((hint) => {
+    const items = (controlHints[mode] || []).filter((hint) => (pad ? hint.pad : hint.keys) && !(hint.getIn && !getInWords) && !(hint.siren && !sirenCan()) && !(hint.boat && !towWords) && (!hint.race || isRaceCar(controllerManager.activeMode, controllerManager.getActiveEntity()))).map((hint) => {
       const item = document.createElement('span');
       item.className = 'hint';
       for (const what of pad ? hint.pad : hint.keys) {
@@ -1783,12 +1787,12 @@ async function initApp() {
           continue;
         }
         const kbd = document.createElement('kbd');
-        kbd.textContent = label(what, on);
+        kbd.textContent = hint.race ? 'Ctrl+R' : label(what, on);
         item.appendChild(kbd);
       }
       const words = document.createElement('span');
       words.className = 'hint-label';
-      words.textContent = hint.getIn ? getInWords : hint.getOut && jumpOut ? 'Jump out' : hint.boat ? towWords : hint.getOut && boatLoad ? 'Load the boat'
+      words.textContent = hint.race ? (racing?.active ? 'New race' : 'Race') : hint.getIn ? getInWords : hint.getOut && jumpOut ? 'Jump out' : hint.boat ? towWords : hint.getOut && boatLoad ? 'Load the boat'
         : hint.siren && controllerManager.entities.car.sirenKind === 'beacon' ? 'Strobes' : hint.does;
       item.appendChild(words);
       return item;
@@ -1889,6 +1893,7 @@ async function initApp() {
   // Reset game: every way of getting around back at its own start, the player in their own car on Main St, the time
   // back to now and what earlier plays left behind (parked cars swapped) forgotten
   function resetGame() {
+    racing?.cancel('reset', { silent: true });
     const cm = controllerManager;
     const p = cm.entities.person;
     // a round of golf or a line in the water ended now, not left to end on its own a frame later (and its saved round
@@ -2900,10 +2905,10 @@ async function initApp() {
 
   // the landmark last teleported to, and where the player landed for it (the teleport buttons, below)
   let arrival = null;
-  function teleportTo(x, z, heading = Math.PI, lookUp) {
+  function teleportTo(x, z, heading = Math.PI, lookUp, savedAltitude = null) {
     arrival = null;
     endChampionFlyover();
-    const destination = controllerManager.teleportActiveTo(x, z, heading);
+    const destination = controllerManager.teleportActiveTo(x, z, heading, savedAltitude);
     log(`[teleport] asked ${x.toFixed(1)}, ${z.toFixed(1)} → landed ${destination.x.toFixed(1)}, ${destination.z.toFixed(1)} as ${controllerManager.activeMode}`);
     touchControls.reset();
     gamepadControls.reset();
@@ -2935,6 +2940,13 @@ async function initApp() {
       }
     },
     onTeleport: (x, z) => toFishingSpot(x, z) || teleportTo(x, z)
+  });
+  racing = createRacing({
+    scene, controllerManager, trafficSystem, cameraSystem, mapSystem,
+    groundHeight: (x, z) => controllerManager.getGroundHeight(x, z, 'car'),
+    teleport: (start) => teleportTo(start.x, start.z, start.heading, undefined, start.y),
+    showNotice, isSplitScreen: () => split.drawn,
+    onStateChange: () => renderControlHints(controllerManager.activeMode),
   });
   // the road work on the maps: the middle of each closed block
   // bike racks and bus stops, as small dots once zoomed in (city-map.js drawSpots)
@@ -2987,6 +2999,11 @@ async function initApp() {
   window.addEventListener('keydown', (e) => {
     // (with the full map over the city its keys are the map's; a held key's repeats and Cmd, Ctrl or Option with a key
     // are left alone, so holding V doesn't race through the cameras or Cmd+1 change vehicle)
+    if (isRaceShortcut(e) && !isTypingInField(e)) {
+      e.preventDefault();
+      if (!e.repeat && !mapSystem.isFullMapOpen) racing.start();
+      return;
+    }
     if (isTypingInField(e) || mapSystem.isFullMapOpen || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
     switch (e.code) {
       case 'Digit1':
@@ -3431,6 +3448,7 @@ async function initApp() {
   // Each half's camera as wide as its half; one view again, the first camera as wide as the screen
   function showSplit(on) {
     if (on === split.drawn) return;
+    if (on) racing?.cancel('split screen started');
     split.drawn = on;
     if (on) {
       joinSecondPlayer();
@@ -3506,6 +3524,7 @@ async function initApp() {
     if (!mapSystem.isFullMapOpen) championPad(f.pads[0]);
     gamepadControls.supply(f.pads[0]);
     gamepadControls.update(dt);
+    racing?.prePhysics(dt);
     golf.update(dt);
     fishing.update(dt);
     // the playground swings: those ridden or still swinging, and the empty ones near a player swaying in the wind
@@ -3696,6 +3715,7 @@ async function initApp() {
     if (trafficSystem.policeHeli && trafficSystem.policeHeli.roofAt !== heliRoofAt) trafficSystem.policeHeli.roofAt = heliRoofAt;
     policeHeliHome();
     mapSystem.setPoliceHeli?.(trafficSystem.policeHeli?.active && !trafficSystem.policeHeli.leaving ? trafficSystem.policeHeli.position : null);
+    racing?.postPhysics(dt, elapsed - dt);
     if (!XBOX || radarTick || mapSystem.isFullMapOpen) mapSystem.update();
     placeChampionSign();
     // (by the clock, as the weather is: a frame of play counts at most 0.05 s, and none while the page was hidden)
@@ -4026,7 +4046,7 @@ async function initApp() {
     // What this run made that no part keeps goes with it: the map and the camera system are made afresh by the next.
     // (the sound too: the next run makes its own, and this one's left playing would layer under it, frozen, a voice
     // more each run, until the browser runs out and the sound cuts out)
-    dispose() { stopFilling?.(); audioSystem.dispose(); golf.dispose(); fishing.dispose(); groundShade.group.removeFromParent(); groundShade.dispose(); split.second?.dispose(); split.view?.dispose(); document.body.classList.remove('split');
+    dispose() { racing?.dispose(); stopFilling?.(); audioSystem.dispose(); golf.dispose(); fishing.dispose(); groundShade.group.removeFromParent(); groundShade.dispose(); split.second?.dispose(); split.view?.dispose(); document.body.classList.remove('split');
       cameraSystem.release(); mapSystem.release(); renderPipeline.dispose(); colorGrade.dispose(); ssrPass?.dispose(); aoPass?.dispose(); scenePass.dispose(); } });
   container.appendChild(renderer.domElement);
 }

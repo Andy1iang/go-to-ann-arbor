@@ -14,6 +14,12 @@
 
 It's a web page with no build step: serve `Web/` with any static web server and open it in a browser. The AI inside it, and anything it does with other apps or your Mac, goes through Lamp, so a browser shows it without them.
 
+## Street racing
+
+While driving a car in single player, press **Ctrl+R** to start a race against two rivals. Follow the cyan checkpoint arches in order; the arrow above the bottom hints and the cyan map route guide you. Ctrl+R restarts on a different course. Leaving the car, changing transportation, receiving a citation, or teleporting ends the race.
+
+Run the focused unit tests with `node --test tests/*.test.mjs` (Node 22 or newer). These test course validation, checkpoint and lap rules, standings, opponent policies, presentation calculations, and race lifecycle cleanup without starting the game.
+
 ## Credits
 
 - Based on [Slop New York](https://github.com/mrdoob/slop-newyork) by Mr.doob, MIT, at commit `13dd142b480b` (license: `LICENSE-slop-newyork`)
