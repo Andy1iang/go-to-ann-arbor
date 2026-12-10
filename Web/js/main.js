@@ -1637,7 +1637,7 @@ async function initApp() {
       { keys: ['KeyG'], pad: [BUTTON.UP], does: 'Launch boat', boat: true },
       { keys: ['KeyB'], pad: [BUTTON.B], does: 'Horn' }, { keys: ['KeyL'], pad: [BUTTON.UP], does: 'Siren', siren: true },
       { keys: ['KeyR'], pad: [BUTTON.RIGHT], does: 'Radio' }, { pad: [STICK.RIGHT], does: 'Orbit' },
-      { keys: ['KeyR'], does: 'Race', race: true },
+      { keys: ['KeyR'], does: 'Timed Run', race: true },
       { keys: ['KeyX'], pad: [BUTTON.LSTICK], does: 'Look back' }],
     cyclist: [{ keys: ['KeyW', 'KeyS'], pad: [TRIGGER.RT, TRIGGER.LT], does: 'Pedal' },
       { keys: ['KeyA', 'KeyD'], pad: [STICK.LEFT], does: 'Steer' }, { keys: ['Space'], pad: [BUTTON.A], does: 'Brake' },
@@ -1793,7 +1793,7 @@ async function initApp() {
       }
       const words = document.createElement('span');
       words.className = 'hint-label';
-      words.textContent = hint.race ? (racing?.active ? 'New race' : 'Race') : hint.getIn ? getInWords : hint.getOut && jumpOut ? 'Jump out' : hint.boat ? towWords : hint.getOut && boatLoad ? 'Load the boat'
+      words.textContent = hint.race ? (racing?.active ? 'New timed run' : 'Timed Run') : hint.getIn ? getInWords : hint.getOut && jumpOut ? 'Jump out' : hint.boat ? towWords : hint.getOut && boatLoad ? 'Load the boat'
         : hint.siren && controllerManager.entities.car.sirenKind === 'beacon' ? 'Strobes' : hint.does;
       item.appendChild(words);
       return item;

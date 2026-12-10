@@ -1833,6 +1833,7 @@ body.hud-minimized .hud-bottom-left:has(#wanted-stars.show) > :not(#wanted-stars
 /* Race navigation stays above the controls and does not capture input. */
 .race-hud { display: none; position: fixed; left: 50%; bottom: 104px; transform: translateX(-50%); z-index: 8; pointer-events: none; text-align: center; color: #fff; font: 700 13px/1.2 system-ui, sans-serif; white-space: nowrap; text-shadow: 0 1px 4px #000, 0 0 8px #000; }
 .race-hud.show { display: block; }
+#race-progress { max-width: min(90vw, 760px); white-space: normal; line-height: 1.35; }
 .race-arrow { color: #49f5ff; font-size: 35px; line-height: 1; transform-origin: center; }
 .race-countdown { font-size: 34px; color: #fff; }
 body.hud-minimized .race-hud, body:has(.fullmap-modal:not(.hidden)) .race-hud { display: none; }

@@ -1,4 +1,4 @@
-import { advanceProgress, createProgress, rankRacers } from './race-core.js';
+import { advanceProgress, createProgress } from './race-core.js';
 
 export function isRaceCar(mode, vehicle) {
   return mode === 'car' && !!vehicle && !vehicle.bike && !vehicle.train;
@@ -13,52 +13,37 @@ export function racerPosition(entity) {
   return { x: p.x, y: p.y ?? entity.ay ?? entity._gy ?? 0, z: p.z };
 }
 
-// This lifecycle has no renderer or input dependency. The host supplies physical
-// locks, NPC handoff and notices, so each transition can be tested on its own.
-export function createRaceSession({ lockPlayer, lockOpponents, releaseOpponents, onEnd = () => {} }) {
-  let race = null;
+// Solo stopwatch and ordered checkpoint lifecycle, independent of rendering.
+// Elapsed time uses simulation steps and starts at Go, excluding the countdown.
+export function createRaceSession({ lockPlayer, onEnd = () => {} }) {
+  let run = null;
   let lastCourseId = null;
 
-  function release(racers) {
-    const pending = racers.filter(r => !r.released);
-    for (const r of pending) r.released = true;
-    if (pending.length) releaseOpponents(pending.map(r => r.entity));
-  }
-
-  function end(reason, { silent = false, place = null, preserveOpponents = [] } = {}) {
-    if (!race) return false;
-    const previous = race;
-    race = null;
+  function end(reason, { silent = false } = {}) {
+    if (!run) return false;
+    const previous = run;
+    run = null;
     lockPlayer(previous.player.entity, false);
-    const retained = new Set(preserveOpponents);
-    const retiring = previous.opponents.filter(r => !retained.has(r.entity));
-    lockOpponents(retiring.map(r => r.entity), false);
-    release(retiring);
-    onEnd({ reason, silent, place });
+    onEnd({ reason, silent, elapsed: previous.player.progress.finishedAt ?? previous.elapsed });
     return true;
   }
 
-  function begin({ course, vehicle, vehicleKey, opponents }) {
-    if (!course?.checkpoints?.length || !vehicle || opponents?.length !== 2 || new Set(opponents).size !== 2) return false;
-    // Traffic may reuse either old car for the new grid. Their newly assigned
-    // race roles must survive cleanup of the previous race.
-    end('restarted', { silent: true, preserveOpponents: opponents });
-    const racer = (id, entity) => ({ id, entity, progress: createProgress(), previous: racerPosition(entity), released: false });
-    race = {
-      course, vehicleKey, state: 'countdown', remaining: 3,
-      player: racer('player', vehicle),
-      opponents: opponents.map((v, i) => racer(`rival-${i + 1}`, v)),
+  function begin({ course, vehicle, vehicleKey }) {
+    if (!course?.checkpoints?.length || course.laps !== 1 || !vehicle) return false;
+    end('restarted', { silent: true });
+    run = {
+      course, vehicleKey, state: 'countdown', remaining: 3, elapsed: 0, frameDt: null,
+      player: { id: 'player', entity: vehicle, progress: createProgress(), previous: racerPosition(vehicle) },
     };
     lastCourseId = course.courseId;
     lockPlayer(vehicle, true);
-    lockOpponents(opponents, true);
     return true;
   }
 
   function validContext(context) {
-    if (!race) return false;
+    if (!run) return false;
     if (context.splitScreen) { end('split screen started'); return false; }
-    if (!isRaceCar(context.mode, context.vehicle) || context.vehicle !== race.player.entity || context.vehicleKey !== race.vehicleKey) {
+    if (!isRaceCar(context.mode, context.vehicle) || context.vehicle !== run.player.entity || context.vehicleKey !== run.vehicleKey) {
       end(context.mode === 'person' ? 'left the car' : 'changed transportation');
       return false;
     }
@@ -67,58 +52,44 @@ export function createRaceSession({ lockPlayer, lockOpponents, releaseOpponents,
 
   function prePhysics(dt, context) {
     if (!validContext(context)) return;
-    if (race.state === 'countdown') {
-      race.remaining = Math.max(0, race.remaining - dt);
-      if (race.remaining <= 1e-9) {
-        race.state = 'racing';
-        lockPlayer(race.player.entity, false);
-        lockOpponents(race.opponents.map(r => r.entity), false);
+    const step = Math.max(0, Number.isFinite(dt) ? dt : 0);
+    run.frameDt = step;
+    if (run.state === 'countdown') {
+      run.frameDt = Math.max(0, step - run.remaining);
+      run.remaining = Math.max(0, run.remaining - step);
+      if (run.remaining <= 1e-9) {
+        run.state = 'racing';
+        lockPlayer(run.player.entity, false);
       }
     }
   }
 
   function postPhysics(dt, time, context) {
     if (!validContext(context)) return;
-    const active = race;
-    for (const racer of [active.player, ...active.opponents]) {
-      const position = racerPosition(racer.entity);
-      // A wreck or a car taken out of traffic no longer has a physical racing
-      // body. Retire its role instead of leaving a marker at its last location.
-      if (racer !== active.player && 'edge' in racer.entity && !racer.entity.edge && racer.progress.finishedAt == null) {
-        racer.progress = { ...racer.progress, disabled: true };
-        release([racer]);
-      }
-      if (active.state === 'racing' && !racer.progress.disabled) racer.progress = advanceProgress(active.course, racer.progress, racer.previous, position, time, dt);
-      racer.previous = position;
+    const { player } = run;
+    const position = racerPosition(player.entity);
+    const step = run.frameDt ?? Math.max(0, Number.isFinite(dt) ? dt : 0);
+    run.frameDt = null;
+    if (run.state === 'racing' && step > 0) {
+      player.progress = advanceProgress(run.course, player.progress, player.previous, position, run.elapsed, step);
+      run.elapsed += step;
     }
-    // Resolve everyone in this step before ranking the player, including bots
-    // that cross the finish a fraction of a frame earlier or later.
-    const standings = ranked(active);
-    release(active.opponents.filter(r => r.progress.finishedAt != null));
-    if (active.player.progress.finishedAt != null) end('finished', { place: standings.findIndex(r => r.id === 'player') + 1 });
-  }
-
-  function ranked(active) {
-    return rankRacers(active.course, [active.player, ...active.opponents].map(r => ({
-      id: r.id, progress: r.progress, position: racerPosition(r.entity),
-    })));
+    player.previous = position;
+    if (player.progress.finishedAt != null) end('finished');
   }
 
   function snapshot() {
-    if (!race) return null;
-    const visible = r => ({ id: r.id, progress: r.progress, position: racerPosition(r.entity) });
+    if (!run) return null;
     return {
-      course: race.course, state: race.state, countdown: Math.ceil(race.remaining),
-      player: visible(race.player), opponents: race.opponents.map(visible),
-      place: ranked(race).findIndex(r => r.id === 'player') + 1,
+      course: run.course, state: run.state, countdown: Math.ceil(run.remaining), elapsed: run.elapsed,
+      player: { id: 'player', progress: run.player.progress, position: racerPosition(run.player.entity) },
     };
   }
 
   return {
     begin, prePhysics, postPhysics, snapshot, cancel: end,
-    get active() { return !!race; },
-    get state() { return race?.state ?? 'idle'; },
+    get active() { return !!run; },
+    get state() { return run?.state ?? 'idle'; },
     get lastCourseId() { return lastCourseId; },
-    get opponents() { return race?.opponents.map(r => r.entity) ?? []; },
   };
 }

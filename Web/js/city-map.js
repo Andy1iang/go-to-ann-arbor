@@ -697,7 +697,7 @@ function drawRoute(ctx, pts, toX, toY, width) {
 // The race layer is independent of the ordinary GPS route.
 function drawRaceOverlay(ctx, overlay, toX, toY, width) {
   if (!overlay) return;
-  const { path, completedThrough, next, preview, finish, rivals } = overlay;
+  const { path, completedThrough, next, preview, finish } = overlay;
   const line = (start, end, color) => {
     if (end <= start) return;
     ctx.beginPath();
@@ -723,7 +723,6 @@ function drawRaceOverlay(ctx, overlay, toX, toY, width) {
   marker(finish, '#ffdd65', width + 1);
   marker(preview, 'rgba(73,245,255,0.45)', width);
   marker(next, '#49f5ff', width + 2);
-  for (const rival of rivals) marker(rival.position, '#ff8f83', width);
 }
 
 // Waypoint: a maize target

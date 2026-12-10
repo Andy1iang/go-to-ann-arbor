@@ -19,7 +19,7 @@ test('checkpoint transforms reach their world position when scene updates are fr
   try {
     const checkpoint = { x: 500, y: 20, z: 900, dx: 1, dz: 0, halfWidth: 6, height: 6, pathIndex: 1 };
     const course = { laps: 1, path: [{ x: 400, y: 20, z: 900 }, checkpoint], checkpoints: [checkpoint] };
-    view.update({ course, player: { position: course.path[0], progress: { passed: 0 } }, opponents: [], state: 'racing', place: 1 });
+    view.update({ course, player: { position: course.path[0], progress: { passed: 0 } }, state: 'racing', elapsed: 0 });
     const arch = scene.children.find(object => object.visible);
     const worldPosition = new THREE.Vector3().setFromMatrixPosition(arch.matrixWorld);
     assert.equal(worldPosition.x, checkpoint.x);
@@ -32,33 +32,20 @@ test('checkpoint transforms reach their world position when scene updates are fr
   assert.equal(scene.children.length, 0, 'checkpoint meshes must be removed on disposal');
 });
 
-test('rival arrows follow actual world positions and disappear on retirement', () => {
+test('solo run renders only checkpoint domes and writes the stopwatch HUD', () => {
   const previousDocument = globalThis.document;
-  globalThis.document = { getElementById: () => null, body: { classList: { contains: () => false } } };
+  const nodes = Object.fromEntries(['race-hud', 'race-arrow', 'race-progress', 'race-countdown'].map(id => [id, { textContent: '', classList: { add() {}, remove() {} }, style: {} }]));
+  globalThis.document = { getElementById: id => nodes[id], querySelector: () => null };
   const scene = new THREE.Scene();
-  scene.matrixWorldAutoUpdate = false;
-  const map = { setRaceOverlay() {}, isFullMapOpen: false };
-  const view = createRaceView({ scene, cameraSystem: {}, mapSystem: map });
+  const view = createRaceView({ scene, cameraSystem: {}, mapSystem: { setRaceOverlay() {} } });
   try {
     const cp = { x: 0, y: 0, z: 100, dx: 0, dz: 1, halfWidth: 6, height: 6 };
-    const rival = { position: { x: 30, y: 12, z: 50 }, progress: { finishedAt: null } };
-    const state = { course: { laps: 1, path: [cp], checkpoints: [cp] }, player: { position: cp, progress: { passed: 0 } }, opponents: [rival], state: 'racing', place: 2 };
-    view.update(state);
-    const marker = scene.getObjectByName('RaceRivalMarker1');
-    assert.equal(marker.visible, true);
-    assert.equal(marker.material.depthTest, true, 'buildings must occlude the arrow along with the car');
-    let position = new THREE.Vector3().setFromMatrixPosition(marker.matrixWorld);
-    assert.equal(position.x, 30); assert.equal(position.z, 50);
-    assert.ok(position.y > 14, 'arrow stays above the rival roof');
-    rival.position = { x: 60, y: 15, z: 90 };
-    view.update(state);
-    position = new THREE.Vector3().setFromMatrixPosition(marker.matrixWorld);
-    assert.equal(position.x, 60); assert.equal(position.z, 90);
-    map.isFullMapOpen = true; view.update(state);
-    assert.equal(marker.visible, false);
-    map.isFullMapOpen = false;
-    rival.progress.disabled = true; view.update(state);
-    assert.equal(marker.visible, false);
+    view.update({ course: { name: 'Airstrip to River', laps: 1, path: [cp], checkpoints: [cp] }, player: { position: cp, progress: { passed: 0 } }, state: 'racing', elapsed: 65.237 });
+    assert.match(nodes['race-progress'].textContent, /Timed Run.*Airstrip to River.*1:05.23.*Checkpoint 1\/1.*0 m/);
+    assert.equal(scene.children.length, 2, 'only the active arch and preview are allocated');
+    assert.equal(scene.getObjectByName('RaceRivalMarker1'), undefined);
+    view.clear();
+    assert.equal(scene.children.some(child => child.visible), false);
   } finally {
     view.dispose();
     globalThis.document = previousDocument;

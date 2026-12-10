@@ -6,7 +6,8 @@ export function selectCourse(catalog, lastCourseId, random = Math.random, valida
   if (!choices.length) return null;
   const pick = a => a[Math.min(a.length - 1, Math.max(0, Math.floor(random() * a.length)))];
   const { course, variants } = pick(choices);
-  return { ...pick(variants), courseId: course.id, name: course.name };
+  const variant = pick(variants);
+  return { ...variant, courseId: course.id, name: variant.name || course.name };
 }
 
 export function checkpointCrossing(from, to, checkpoint) {

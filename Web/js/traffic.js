@@ -1,5 +1,6 @@
 import { raceNavigationTarget, stepRacePilot } from './race-navigation.js';
 import { raceReportsOffence } from './race-enforcement.js';
+import { createRaceTrafficProfile, shouldSuppressRaceTraffic } from './race-traffic.js';
 import { raceTargetSpeed, chooseRaceMove, raceOpponentEligible, makeRaceDriver, raceCornerSpeed, raceLongitudinalAcceleration } from './race-driver.js';
 import { TIER, XBOX } from './device-tier.js';
 import * as THREE from 'three/webgpu';
@@ -186,6 +187,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
   const group = new THREE.Group();
   group.name = 'TrafficAndPedestrians';
   let raceEnforcement = false;
+  let raceTrafficProfile = null;
   let collisionListener = null;
   const citationListeners = new Set();
   const collisionEvent = { a: null, b: null, kind: 'vehicle', x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0, speed: 0 };
@@ -2731,6 +2733,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
       const s = minS + Math.random() * (maxS - minS);
       const x = e.sx + e.dx * s + e.rx * e.lanes[lane];
       const z = e.sz + e.dz * s + e.rz * e.lanes[lane];
+      const top = OVERPASS_STREETS.has(e.street) ? streetDeckTop(x, z, e.street) : null;
+      if (shouldSuppressRaceTraffic(raceTrafficProfile, v, { x, z, y: top ?? groundHeight(x, z) })) continue;
       const d = Math.hypot(x - focusX, z - focusZ);
       if (d < rMin || d > rMax || (protectView && nearView(x, z, v.half + 4, VEHICLE_SPAWN_DISTANCE))) continue;
       if (player.active && Math.hypot(x - player.x, z - player.z) < 25) continue;
@@ -4079,10 +4083,13 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
       for (const v of pursuit.units) {
         const d = Math.hypot(v.x - player.x, v.z - player.z);
         v.unseen = hasView && !visible(v.x, v.z, 22) ? (v.unseen ?? 0) + dt : 0;
-        if (v.homing || v.conn || v.air || clock - (v.resent || 0) < 3) continue;
+        // A unit stuck off-lane or in a connector still occupies a pursuit
+        // slot. Reassign it once far away and unseen, just like a lane-bound
+        // cruiser, so a full roster cannot strand the entire response.
+        if (v.air || ((v.homing || v.conn) && d < 250) || clock - (v.resent || 0) < 3) continue;
         // (never one in view, however far, nor one at the stadium with the player in it: in the bowl, behind the stands
         // and walls, it's still coming)
-        if (v.unseen < 0.5 || inBowl(v.x, v.z) || (bowlP && d < 250)) continue;
+        if (v.unseen < 0.5 || (bowlP && inBowl(v.x, v.z)) || (bowlP && d < 250)) continue;
         if (d < 250 && (v.unseen < 3 || d < 120)) continue;
         v.resent = clock;
         v.unseen = 0;
@@ -4128,7 +4135,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
         offence('flee', null, 0, true, 0);
       }
     } else if (pursuit.state === 'stopped') {
-      if (mph > 6) pursuit.state = 'chase';
+      if (mph > 6 || !stopped) pursuit.state = 'chase';
       else if (clock - pursuit.since > 1.5) {
         const text = wanted.citation();
         // (a few seconds to read each line; main.js takes it down sooner once they drive off)
@@ -4414,6 +4421,14 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
       const v = vehicles[vehicleCursor];
       vehicleCursor = (vehicleCursor + 1) % vehicles.length;
       if (v.bus || v.held || v.trap || v.reserve || v.onTrail || v.chase || v.race) continue; // (the cruiser after the player stays) (TheRide's buses come by the timetable: scheduleBuses; a taken car: takeCar)
+      // Thin course traffic out of sight and away from the player. Spawn
+      // filtering keeps the approach quiet without visible cars popping out.
+      if (v.edge && !v.conn && shouldSuppressRaceTraffic(raceTrafficProfile, v, { x: v.x, z: v.z, y: rideHeight(v) })
+        && Math.hypot(v.x - player.x, v.z - player.z) > 70 && (jump || !visible(v.x, v.z, 22))) {
+        v.edge = null; v.trail = null; v.commit = null; v.speed = 0; v.pullUntil = 0;
+        budget--;
+        continue;
+      }
       // Lamp: more cars than the hour has out (setTrafficShare): one out of sight goes home, and none comes in for it
       if (v.freewayCar ? v.fwRank >= freewayTarget : v.rank >= carTarget) {
         if (v.edge && !v.conn && !v.isPolice && !v.riderOff && (jump || !hasView || !visible(v.x, v.z, 22))) {
@@ -4926,6 +4941,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
       if (active && !raceEnforcement) { watch.speeding = false; watch.over = 0; }
       raceEnforcement = !!active;
     },
+    setRaceTrafficCourse(course) { raceTrafficProfile = createRaceTrafficProfile(course); },
     // the static colliders near (x, z): fn(x, z, r) -> a list (controllers.js nearColliders), so a cruiser after the
     // player across the ground goes round the trees and poles (groundClear)
     setColliderQuery(fn) { colliderQuery = fn; },

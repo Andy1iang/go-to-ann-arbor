@@ -3,29 +3,31 @@ export function raceArrowAngle(position, target, cameraHeading) {
   return cameraHeading - Math.atan2(target.x - position.x, target.z - position.z);
 }
 
+export function formatRunTime(seconds) {
+  const hundredths = Math.floor(Math.max(0, Number.isFinite(seconds) ? seconds : 0) * 100);
+  const minutes = Math.floor(hundredths / 6000);
+  const wholeSeconds = Math.floor(hundredths / 100) % 60;
+  return `${minutes}:${String(wholeSeconds).padStart(2, '0')}.${String(hundredths % 100).padStart(2, '0')}`;
+}
+
 export function raceProgressLabel(course, passed) {
-  const count = course.checkpoints.length;
-  if (!count) return '';
-  const lap = Math.min(course.laps, Math.floor(passed / count) + 1);
-  const checkpoint = passed >= count * course.laps ? count : passed % count + 1;
-  return `${course.laps > 1 ? `Lap ${lap}/${course.laps} · ` : ''}Checkpoint ${checkpoint}/${count}`;
+  const total = course.checkpoints.length;
+  if (!total) return '';
+  return `Checkpoint ${Math.min(total, Math.max(1, passed + 1))}/${total}`;
 }
 
 export function raceOverlayData(snapshot) {
   if (!snapshot?.course?.checkpoints?.length) return null;
   const { course, player } = snapshot;
   const count = course.checkpoints.length;
-  const total = count * course.laps;
-  const passed = Math.min(player.progress.passed, total);
-  const next = passed < total ? course.checkpoints[passed % count] : null;
-  const preview = passed + 1 < total ? course.checkpoints[(passed + 1) % count] : null;
-  const inLap = passed % count;
-  const previous = inLap ? course.checkpoints[inLap - 1] : null;
+  const passed = Math.max(0, Math.min(player.progress.passed, count));
+  const next = course.checkpoints[passed] ?? null;
+  const preview = course.checkpoints[passed + 1] ?? null;
+  const previous = passed ? course.checkpoints[passed - 1] : null;
   return {
     path: course.path,
     completedThrough: previous?.pathIndex ?? 0,
     next, preview, finish: course.checkpoints[count - 1],
-    rivals: snapshot.opponents.filter(opponent => opponent.progress.finishedAt == null && !opponent.progress.disabled),
     label: raceProgressLabel(course, passed),
   };
 }

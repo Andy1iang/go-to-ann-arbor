@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { raceArrowAngle, raceOverlayData } from './race-presentation.js';
+import { formatRunTime, raceArrowAngle, raceOverlayData } from './race-presentation.js';
 
 // Reusable neon domes; local X spans the road and local Y rises above it.
 export function createRaceView({ scene, cameraSystem, mapSystem }) {
@@ -15,6 +15,8 @@ export function createRaceView({ scene, cameraSystem, mapSystem }) {
   const arches = [1, 0.28].map((strength, index) => {
     const arch = new THREE.Group();
     arch.name = index ? 'RaceCheckpointPreview' : 'RaceCheckpoint';
+    arch.matrixAutoUpdate = true;
+    arch.matrixWorldAutoUpdate = true;
     [0x007bff, 0x16b6ff, 0xa6efff].forEach((color, layer) => {
       const material = new THREE.MeshBasicNodeMaterial({
         color, transparent: true, opacity: (layer === 0 ? 0.3 : 1) * strength,
@@ -23,6 +25,8 @@ export function createRaceView({ scene, cameraSystem, mapSystem }) {
       });
       materials.push(material);
       const mesh = new THREE.Mesh(geometries[layer], material);
+      mesh.matrixAutoUpdate = true;
+      mesh.matrixWorldAutoUpdate = true;
       mesh.frustumCulled = false;
       mesh.renderOrder = 20 + layer;
       arch.add(mesh);
@@ -35,18 +39,6 @@ export function createRaceView({ scene, cameraSystem, mapSystem }) {
   const arrow = document.getElementById('race-arrow');
   const progress = document.getElementById('race-progress');
   const countdown = document.getElementById('race-countdown');
-  // World-space arrows follow the actual cars, scale naturally with distance
-  // and are occluded by buildings, unlike screen-projected floating labels.
-  const rivalGeometry = new THREE.ConeGeometry(0.45, 1, 4);
-  rivalGeometry.rotateZ(Math.PI);
-  const rivalMaterial = new THREE.MeshBasicNodeMaterial({ color: 0xff8f83, fog: false, toneMapped: false });
-  const rivals = [0, 1].map(i => {
-    const marker = new THREE.Mesh(rivalGeometry, rivalMaterial);
-    marker.name = `RaceRivalMarker${i + 1}`;
-    marker.visible = false;
-    scene.add(marker);
-    return marker;
-  });
   const direction = new THREE.Vector3();
   let angle = null;
   let lastState = null;
@@ -54,7 +46,9 @@ export function createRaceView({ scene, cameraSystem, mapSystem }) {
   function clear() {
     arches.forEach(arch => { arch.visible = false; });
     hud?.classList.remove('show');
-    rivals.forEach(marker => { marker.visible = false; });
+    if (progress) progress.textContent = '';
+    if (countdown) countdown.textContent = '';
+    if (arrow) arrow.style.transform = '';
     mapSystem?.setRaceOverlay(null);
     angle = null;
     lastState = null;
@@ -74,10 +68,15 @@ export function createRaceView({ scene, cameraSystem, mapSystem }) {
       arch.scale.set(checkpoint.halfWidth, checkpoint.height, checkpoint.halfWidth);
       // main.js freezes automatic scene transforms and updates dynamic roots
       // explicitly. These gates are created later and must update themselves.
+      arch.updateMatrix();
       arch.updateMatrixWorld(true);
     });
     hud?.classList.add('show');
-    if (progress) progress.textContent = `${snapshot.place}/3 · ${overlay.label}`;
+    if (progress) {
+      const distance = overlay.next ? Math.round(Math.hypot(
+        overlay.next.x - snapshot.player.position.x, overlay.next.z - snapshot.player.position.z)) : 0;
+      progress.textContent = `Timed Run · ${snapshot.course.name} · ${formatRunTime(snapshot.elapsed)} · ${overlay.label} · ${distance} m`;
+    }
     const now = performance.now();
     if (lastState === 'countdown' && snapshot.state === 'racing') goUntil = now + 700;
     lastState = snapshot.state;
@@ -88,21 +87,12 @@ export function createRaceView({ scene, cameraSystem, mapSystem }) {
       angle = angle == null ? target : angle + Math.atan2(Math.sin(target - angle), Math.cos(target - angle)) * 0.18;
       arrow.style.transform = `rotate(${angle}rad)`;
     }
-    const markersHidden = document.body?.classList?.contains('hud-minimized') || mapSystem?.isFullMapOpen;
-    rivals.forEach((marker, i) => {
-      const rival = snapshot.opponents[i];
-      marker.visible = !!rival && rival.progress.finishedAt == null && !rival.progress.disabled && !markersHidden;
-      if (!marker.visible) return;
-      marker.position.set(rival.position.x, rival.position.y + 3.6, rival.position.z);
-      marker.updateMatrixWorld(true);
-    });
   }
   function dispose() {
     clear();
-    [...arches, ...rivals].forEach(object => scene.remove(object));
+    arches.forEach(object => scene.remove(object));
     geometries.forEach(geometry => geometry.dispose());
     materials.forEach(material => material.dispose());
-    rivalGeometry.dispose(); rivalMaterial.dispose();
   }
   return { update, clear, dispose };
 }
