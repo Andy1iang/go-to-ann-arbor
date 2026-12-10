@@ -67,7 +67,7 @@ export function createRacing({ scene, controllerManager: cm, trafficSystem: traf
     if (!course) { showNotice('No alternate race course is clear for this car. Try again shortly.', 4); return false; }
     const key = course.variantId + ':' + course.start.x + ':' + course.start.z;
     const opponents = traffic.startRaceOpponents(course, {
-      playerTopSpeed: Math.min(34, vehicle.drive?.speed ?? 30), plan: plans.get(key),
+      playerTopSpeed: vehicle.drive?.speed ?? 30, plan: plans.get(key),
     });
     if (!opponents) { showNotice('The starting grid is busy. Try again shortly.', 3); return false; }
     placing = true;

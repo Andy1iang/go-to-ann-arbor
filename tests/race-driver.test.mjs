@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { raceTargetSpeed, chooseRaceMove, raceOpponentEligible, makeRaceDriver } from '../Web/js/race-driver.js';
+import { raceTargetSpeed, chooseRaceMove, raceOpponentEligible, makeRaceDriver, raceCornerSpeed, raceLongitudinalAcceleration } from '../Web/js/race-driver.js';
 
 test('race pace stays attainable in a slow player car', () => {
   const speed = raceTargetSpeed({ playerTopSpeed: 15, baseSpeed: 60, gap: 0, curvature: 0 });
@@ -84,4 +84,43 @@ test('rival pace varies while both cars remain within the player speed limit', (
   assert.equal(speed(100), speed(1.05), 'random pace cannot grant arbitrary speed');
   const fleetSpeed = pace => raceTargetSpeed({ playerTopSpeed: 34, baseSpeed: 11.8, gap: 0, pace });
   assert.ok(fleetSpeed(0.95) < fleetSpeed(1.05), 'variation also applies when the fleet car speed sets the limit');
+  const fastRace = pace => raceTargetSpeed({ playerTopSpeed: 95, gap: 0, pace });
+  assert.ok(fastRace(0.95) < fastRace(1.05), 'fast-player races must not clamp both rivals to identical pace');
+});
+
+test('race pace uses the player capability rather than the old NPC cruising speed', () => {
+  const slowFleetCar = raceTargetSpeed({ playerTopSpeed: 75, baseSpeed: 11.8, gap: 0 });
+  assert.ok(slowFleetCar >= 40, 'a rival in a fast-car race must not be capped around ordinary traffic speed');
+  assert.ok(slowFleetCar <= 48);
+  assert.equal(slowFleetCar, raceTargetSpeed({ playerTopSpeed: 75, baseSpeed: 60, gap: 0 }));
+});
+
+test('race launch acceleration is strong on an unobstructed straight', () => {
+  const acceleration = raceLongitudinalAcceleration({ speed: 0, targetSpeed: 40, acceleration: 4.8 });
+  assert.ok(acceleration >= 4.5);
+  assert.ok(raceLongitudinalAcceleration({ speed: 20, targetSpeed: 40 }) > 0);
+});
+
+test('a distant slower car does not make a racer brake before it needs to', () => {
+  const command = raceLongitudinalAcceleration({ speed: 20, targetSpeed: 40, obstacleGap: 200, obstacleSpeed: 10 });
+  assert.ok(command > 0);
+});
+
+test('a nearby slower car triggers braking within the emergency braking bound', () => {
+  const command = raceLongitudinalAcceleration({ speed: 20, targetSpeed: 40, obstacleGap: 10, obstacleSpeed: 10, braking: 8 });
+  assert.ok(command < 0 && command >= -8);
+  assert.equal(raceLongitudinalAcceleration({ speed: 20, obstacleGap: 0, braking: 8 }), -8);
+});
+
+test('racers slow for corners according to grip and maintain the straight speed limit', () => {
+  const straight = raceCornerSpeed({ curvature: 0, lateralAcceleration: 6, topSpeed: 45 });
+  const wide = raceCornerSpeed({ curvature: 0.02, lateralAcceleration: 6, topSpeed: 45 });
+  const tight = raceCornerSpeed({ curvature: 0.1, lateralAcceleration: 6, topSpeed: 45 });
+  assert.equal(straight, 45);
+  assert.ok(tight > 0 && tight < wide && wide < straight);
+});
+
+test('reduced traction lowers cornering speed and overspeeding commands braking', () => {
+  assert.ok(raceCornerSpeed({ curvature: 0.05, lateralAcceleration: 3 }) < raceCornerSpeed({ curvature: 0.05, lateralAcceleration: 6 }));
+  assert.ok(raceLongitudinalAcceleration({ speed: 40, targetSpeed: 20 }) < 0);
 });

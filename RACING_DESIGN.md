@@ -121,7 +121,7 @@ Advance each checkpoint once per visit in the ordered sequence. For looped races
 
 Create two opponents from randomized ordinary NPC car models and paint colors. Keep existing collision shapes, terrain handling, and vehicle presentation. They must be actual moving cars that the player can collide with, rather than visual objects sliding along a route.
 
-Give these two cars race-specific route following and driving parameters. They may run red lights, use shorter following gaps, overtake, and accelerate harder than ordinary traffic. Keep obstacle avoidance and collision response. Apply this behavior only to the two race cars; leave all ambient traffic behavior unchanged.
+Give these two cars a dedicated race acceleration and intersection driver. Their pace follows the player's car capabilities, independent of ordinary NPC cruising speed. They run red lights and stop signs, bypass normal intersection queues, use shorter following gaps, and overtake with room to return to their route. Keep obstacle braking, rail stops, and collision response. Apply this behavior only to the two race cars; leave all ambient traffic behavior unchanged.
 
 Tune their target pace relative to the player's car capabilities, route curvature, and current race gap. Allow modest, bounded pace adjustment so randomized fast cars do not make slower player cars unwinnable. Do not teleport opponents forward, skip their checkpoints, or grant physically impossible speed. Preserve opportunities to overtake and benefit from opponent mistakes.
 

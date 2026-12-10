@@ -1,5 +1,6 @@
 import { BIKE_OFF_DV, carBikeGroup, bikeOnCar } from './car-bikes.js';
 import { captureRaceGrid, holdRaceGrid } from './race-grid-lock.js';
+import { STARTING_CAR } from './player-start.js';
 import { carCargoGroup } from './car-cargo.js';
 import { carDecorGroup, TREE_OFF_DV } from './holidays.js';
 import { createBoatWake } from './boat-wake.js';
@@ -103,8 +104,8 @@ function riverStillness(x, z) {
   const t = Math.max(0, Math.min(1, (0.6 - fall) / 0.4));
   return t * t * (3 - 2 * t);
 }
-// The player's own car: a maize sports car with GO BLU plates
-const OWN_CAR = { kind: 'sports', hex: 0xffcb05, style: 0, nos: true };
+// The player's own race car, with a guaranteed full nitrous bottle.
+const OWN_CAR = STARTING_CAR;
 // Nitrous: about one in three of the fast cars (and the player's own) has a bottle in the trunk. Held (Shift, the
 // controller's right stick click), it gives the engine about 60% more pull and a quarter more top end, for about six
 // seconds in all; the bottle fills again slowly by itself, in about two minutes, or in about a second stopped or

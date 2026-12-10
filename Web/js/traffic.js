@@ -1,4 +1,4 @@
-import { raceTargetSpeed, chooseRaceMove, raceOpponentEligible, makeRaceDriver } from './race-driver.js';
+import { raceTargetSpeed, chooseRaceMove, raceOpponentEligible, makeRaceDriver, raceCornerSpeed, raceLongitudinalAcceleration } from './race-driver.js';
 import { TIER, XBOX } from './device-tier.js';
 import * as THREE from 'three/webgpu';
 import { buildRoadNetwork, CROSSWALK } from './road-network.js';
@@ -1422,6 +1422,14 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
       return true;
     }
     const e = v.edge;
+    if (v.race) {
+      const move = v.move, nextLane = v.race.routeLanes?.[v.race.routeIndex + 1];
+      const j = move?.out?.[v.lane];
+      if (!move || move.to.closed || (v.race.routeIndex < v.race.routeEdges.length - 1 && raceMove(v) !== move) || !(j >= 0 && j < move.to.lanes.length) || (nextLane != null && j !== nextLane) || railBlocks(move.to)) return false;
+      v.out = j;
+      v.yielding = false;
+      return true;
+    }
     const n = e.to;
     const phase = n.signal ? phaseOf(e, v.lane) : 'green';
     // Could it still stop? For a light that isn't green, also by crawling up to it, closer than it stops for lines
@@ -1514,7 +1522,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
     } else if (v.speed > 2 || v.stillGap < 12) { // (or stood behind something left in the lane: round it)
       let best = laneAcc(v, v.lane) + 0.6;
       for (let t = v.lane - 1; t <= v.lane + 1; t += 2) {
-        if (t < 0 || t >= e.lanes.length || (!laneWorks(t) && (!v.race || e.len - v.s < 65 + Math.abs((routeLane ?? t) - t) * 22)) || !laneSafe(v, t, -3)) continue;
+        if (t < 0 || t >= e.lanes.length || (!laneWorks(t) && (!v.race || e.len - v.s < 65 + Math.abs((routeLane ?? t) - t) * 22)) || !laneSafe(v, t, -3) || (v.race && !clearTo(v, e.lanes[t] - e.lanes[v.lane], 1.5))) continue;
         const acc = laneAcc(v, t);
         if (acc > best) {
           best = acc;
@@ -1753,6 +1761,67 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
     else if (v.panic && v.panicAcc > 0 && v.acc > -v.driver.b && v.speed < 1.5 * vWant(v)) v.acc = Math.max(v.acc, v.panicAcc);
   }
 
+  // Racers follow physical lanes and connectors, but choose speed independently
+  // of the traffic driver's signals, stop signs, and intersection queues.
+  function accelerateRace(v) {
+    const e = v.edge, nextRequired = v.race.routeIndex < v.race.routeEdges.length - 1;
+    v.gap = Infinity;
+    v.leaderSpeed = 0;
+    let worst = 0;
+    let target = vWant(v);
+    const move = v.move;
+    if (v.passing && (e !== v.passing.e || v.conn || v.s > v.passing.end)) endPass(v);
+    // Commit only while the intended opposing-lane corridor is clear. Until
+    // the car has physically moved across, crawl so it can steer out of a
+    // stopped queue without driving quickly into the car ahead.
+    const passClear = !!v.passing && clearTo(v, v.passing.off, 1.5);
+    if (passClear && Math.abs(v.dl - v.passing.off) > 0.8) target = Math.min(target, 1.2);
+    if (!v.conn) {
+      if (!passClear) worst = Math.min(worst, follow(v, e.occ[v.lane], v.s));
+      const side = straddle(v);
+      if (side) worst = Math.min(worst, follow(v, e.occ[v.lane + side], v.s));
+      const d = e.len - v.s - v.half;
+      const j = move?.out?.[v.lane];
+      const required = v.race.routeLanes?.[v.race.routeIndex + 1];
+      const legal = move && !move.to.closed && j >= 0 && j < move.to.lanes.length && (required == null || j === required) && (!nextRequired || raceMove(v));
+      if (d < LOOKAHEAD) {
+        if (!legal || railBlocks(move.to)) {
+          if (d < v.gap) { v.gap = Math.max(0, d); v.leaderSpeed = 0; }
+        } else {
+          const c = connector(e, v.lane, move.to, j);
+          const turnSpeed = raceCornerSpeed({ curvature: c.curv, lateralAcceleration: v.driver.aLat, topSpeed: target });
+          target = Math.min(target, Math.sqrt(turnSpeed * turnSpeed + 2 * v.driver.b * Math.max(0, d)));
+          const vs = v.s - e.len - c.len;
+          worst = Math.min(worst, follow(v, move.to.occ[j], vs));
+        }
+      }
+    } else {
+      const vs = v.cs - v.conn.len;
+      worst = Math.min(worst, follow(v, v.move.to.occ[v.out], vs), follow(v, e.occ[v.lane], e.len + v.cs));
+      target = raceCornerSpeed({ curvature: v.conn.curv, lateralAcceleration: v.driver.aLat, topSpeed: target });
+    }
+    // A flashing rail gate remains a physical stop, independent of road signals.
+    const railStop = (edge, s) => {
+      for (const rail of edge.rails || []) if (rail.c.on) {
+        const d = rail.g - s - v.half;
+        if (d >= -0.5 && d < v.gap) { v.gap = Math.max(0, d); v.leaderSpeed = 0; }
+      }
+    };
+    railStop(e, v.conn ? e.len + v.cs : v.s);
+    if (v.conn) railStop(v.move.to, v.cs - v.conn.len);
+    else if (move && !move.to.closed) railStop(move.to, v.s - e.len - 12);
+    const passOffset = passClear ? v.passing.off - v.dl : 0;
+    const sg = (v.stillGap = stillGap(v, passOffset));
+    const pg = playerGap(v, passOffset);
+    if (sg >= 0 && sg < v.gap) { v.gap = sg; v.leaderSpeed = 0; }
+    if (pg > 0 && pg < v.gap) { v.gap = pg; v.leaderSpeed = v.pSpeed; }
+    // Existing oncoming-lane pass checks opposing cars, junction traffic and
+    // distance to return. It can also pass a slow lead on a single-lane road.
+    if (!v.passing && !v.conn && v.gap > 0.5 && v.gap < 18 && v.leaderSpeed < v.speed + 3) startPass(v, v.gap);
+    const command = raceLongitudinalAcceleration({ speed: v.speed, targetSpeed: target, acceleration: v.driver.a, braking: v.driver.bMax, obstacleGap: v.gap, obstacleSpeed: v.leaderSpeed });
+    v.acc = clamp(Math.min(command, v.driver.a + worst), -v.driver.bMax, v.driver.a);
+  }
+
   // Dodging the player. A driver watches the player's course (curving as the player steers) against its own over the
   // next AVOID_NOTICE seconds. If they would meet (closer than AVOID_MARGIN), it has seen the stretch of road the player
   // will sweep across while level with it, and reacts once it has seen that for its reaction time: it steers the least
@@ -1948,8 +2017,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
   function enter(v) {
     const e = v.edge;
     if (!mayEnter(v, 0)) {
+      if (v.race) { v.s = e.len - v.half; v.speed = 0; return; }
       const j = v.move.out[v.lane];
-      if (v.race && v.race.routeLanes?.[v.race.routeIndex + 1] != null && j !== v.race.routeLanes[v.race.routeIndex + 1]) { v.s = e.len - v.half; v.speed = 0; return; }
       if (v.speed < 4 || j < 0) {
         v.s = e.len - v.half;
         v.speed = 0;
@@ -1992,7 +2061,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
       v.laneTimer = 0.4 + Math.random() * 0.3;
       changeLanes(v);
     }
-    accelerate(v);
+    if (v.race) accelerateRace(v); else accelerate(v);
     // a bike whose rider was thrown off coasts to a stop and lies there till they're back on
     if (v.riderOff) { v.acc = -6; v.impactTime = Math.max(v.impactTime, 0.3); }
     // Give the driver a moment to recover after an impact before accelerating again.
@@ -4412,7 +4481,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
         continue;
       }
       if (v.cruiser && !v.trap && !v.reserve && !v.chase) policeCalls(v);
-      if (sirens.length && !v.isPolice && !v.bus && v !== ridden) yieldToSiren(v);
+      if (sirens.length && !v.race && !v.isPolice && !v.bus && v !== ridden) yieldToSiren(v);
       if (v.parked) { v.speed = 0; v.acc = 0; locate(v); pose(v, dt); continue; }
 
       v.prevX = v.x;
@@ -4421,7 +4490,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
       if ((v.chase || v.homing) && homeIn(v, dt)) { chaseVertical(v, dt); pose(v, dt); continue; }
       if (v.ay != null) chaseVertical(v, dt);
       relateToPlayer(v);
-      react(v, dt);
+      if (!v.race) react(v, dt);
       drive(v, dt);
       locate(v);
       knock(v, dt);

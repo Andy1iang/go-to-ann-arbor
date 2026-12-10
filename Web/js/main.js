@@ -59,6 +59,7 @@ import { createLooseCargo } from './car-cargo.js';
 import { CityMapSystem } from './city-map.js';
 import { createRacing } from './racing.js';
 import { isRaceCar, isRaceShortcut } from './race-session.js';
+import { STARTING_CAR, isStartingCar, startingPlayerState } from './player-start.js';
 import { setupSceneCulling, updateSceneCulling, cullAlso, showShadowStandIns } from './scene-culling.js';
 import { installNodeFrameIds } from './node-frame-ids.js';
 import { loadTerrain, setPools, setOnTerrain, groundHeight, waterLevel, riverDepth, streamGround, updateGroundStreaming, putStreamedGround, streamNear, groundStreamCenter } from './terrain.js';
@@ -327,7 +328,7 @@ async function initApp() {
   // On a phone, or a Mac without much memory (device-tier.js), the ground is built only around where the player starts
   // and filled in as they go (the frame below): where the last play left them, else the car's start on Main St
   {
-    const saved = load('player');
+    const saved = startingPlayerState(load('player'));
     const at = (saved?.version === 2 && saved.entities?.[saved.activeMode]) || { x: -23, z: 228 };
     streamGround(TIER.stream, Number.isFinite(at.x) ? at.x : -23, Number.isFinite(at.z) ? at.z : 228);
   }
@@ -1086,8 +1087,8 @@ async function initApp() {
   controllerManager.potholes = potholes;
   controllerManager.speedHumps = humpsPart.made;
   controllerManager.railways = railways;
-  // the maize sports car, or the black Forester it was before (an older save's own car)
-  const isOwnLook = (look) => (look.kind === 'sports' && look.hex === 0xffcb05) || (look.kind === 'wagon' && look.hex === 0x16181b);
+  // Keep ownership of earlier default cars for existing radio behavior.
+  const isOwnLook = (look) => isStartingCar(look) || (look.kind === 'sports' && look.hex === 0xffcb05) || (look.kind === 'wagon' && look.hex === 0x16181b);
   // The cars taken from parking spots and left in them in earlier plays (a part kept over a change has them still)
   // (a save that can't be played again, from a version that kept them otherwise, is forgotten rather than stopping the start)
   if (!parkedCars.history.length) {
@@ -1149,7 +1150,7 @@ async function initApp() {
   }
   try {
     // Kept with Lamp's save(), which the preview keeps to one play, so every preview starts in the same place.
-    const saved = load('player');
+    const saved = startingPlayerState(load('player'));
     if (saved?.version !== 2) {
       // a first play: each of them waiting at its own start, the player in the car on Main St
       for (const [mode, s] of Object.entries(SCENIC_STARTS)) {
@@ -1908,7 +1909,7 @@ async function initApp() {
     p.riding = null;
     cm.setMode('person');
     if (GROUND_KINDS.has(cm.entities.car.machine)) { const c = cm.entities.car; airportPart.made.leaveGround(c.position.x, c.position.z, c.heading, cartYaws(c)); }
-    if (!isOwnLook(cm.carLook)) cm.restyleCar({ kind: 'sports', hex: 0xffcb05, style: 0 });
+    if (!isStartingCar(cm.carLook)) cm.restyleCar({ ...STARTING_CAR });
     // (and a train they drove or left standing back on its timetable: railways.js)
     railways.home?.();
     roadWork.home();
@@ -3991,7 +3992,7 @@ async function initApp() {
     const entities = Object.fromEntries(Object.entries(controllerManager.entities).map(([mode, entity]) => [mode, {
       x: entity.position.x, y: entity.position.y, z: entity.position.z, heading: entity.heading, speed: entity.speed || 0
     }]));
-    return { version: 2, activeMode: controllerManager.activeMode, entities, camera: cameraSystem.activePresetId,
+    return { version: 2, activeMode: controllerManager.activeMode, entities, carLook: { ...controllerManager.carLook }, camera: cameraSystem.activePresetId,
              zoom: cameraSystem.zoomMultiplier, time: lightingSystem.activePresetId,
              map: mapSystem.isFullMapOpen, hudHidden: document.body.classList.contains('hud-minimized'),
              split: { on: split.on, offered: split.offered, second: split.second?.snapshot() ?? null }, golf: golf.snapshot(), fishing: fishing.snapshot(),
@@ -4001,6 +4002,7 @@ async function initApp() {
   function startFrom(state) {
     if (state?.version !== 2) return;
     if (state.train?.kind === 'train') controllerManager.resumeTrain(state.train);
+    else if (state.carLook) controllerManager.restyleCar(state.carLook);
     for (const mode of Object.keys(controllerManager.entities)) {
       const p = state.entities?.[mode];
       if (!p || ![p.x, p.y, p.z, p.heading].every(Number.isFinite)) continue;
