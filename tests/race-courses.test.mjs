@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { COURSE_DEFINITIONS, buildCourseCatalog, validateCourse } from '../Web/js/race-courses.js';
+import { COURSE_DEFINITIONS, buildCourseCatalog, validateCourse, raceCheckpointDimensions } from '../Web/js/race-courses.js';
 
 function fixture() {
   const a = { id: 'a', sx: 0, sz: 0, dx: 0, dz: 1, rx: -1, rz: 0, len: 200, lanes: [0], moves: [] };
@@ -61,4 +61,13 @@ test('incomplete geometry and unavailable graphs fail without throwing', () => {
   assert.equal(validateCourse(malformed), false);
   assert.deepEqual(buildCourseCatalog(null), []);
   assert.deepEqual(buildCourseCatalog({ edges: [] }), []);
+});
+
+test('checkpoint domes are large semicircles and scale to wider roads', () => {
+  const ordinary = raceCheckpointDimensions({ half: 3 });
+  assert.equal(ordinary.halfWidth, 6);
+  assert.equal(ordinary.height, 6);
+  const wide = raceCheckpointDimensions({ half: 9 });
+  assert.equal(wide.halfWidth, 9);
+  assert.equal(wide.height, 9);
 });

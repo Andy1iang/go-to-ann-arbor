@@ -18,7 +18,7 @@ It's a web page with no build step: serve `Web/` with any static web server and 
 
 While driving a car in single player, press **Ctrl+R** to start a race against two rivals. Follow the cyan checkpoint arches in order; the arrow above the bottom hints and the cyan map route guide you. Ctrl+R restarts on a different course. Leaving the car, changing transportation, receiving a citation, or teleporting ends the race.
 
-Run the focused unit tests with `node --test tests/*.test.mjs` (Node 22 or newer). These test course validation, checkpoint and lap rules, standings, opponent policies, presentation calculations, and race lifecycle cleanup without starting the game.
+Run the focused unit tests with `node --test tests/*.test.mjs` (Node 22.15 or newer). These test course validation, checkpoint and lap rules, standings, opponent policies, presentation calculations, and race lifecycle cleanup without starting the game.
 
 ## Credits
 

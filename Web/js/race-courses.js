@@ -16,6 +16,12 @@ export const COURSE_DEFINITIONS = [
 ];
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+export function raceCheckpointDimensions(edge, vehicleHalfWidth = 1.2) {
+  // At least twelve metres across and six metres high: a full-size semicircle
+  // over the street. The trigger and rendered dome use these same dimensions.
+  const radius = Math.max(6, edge.half ?? 0, vehicleHalfWidth + 1);
+  return { halfWidth: radius, height: radius };
+}
 const midpoint = e => ({ x: e.sx + e.dx * e.len / 2, z: e.sz + e.dz * e.len / 2 });
 function nearestEdge(edges, anchor, predicate = () => true) {
   let best = null, bd = Infinity;
@@ -100,7 +106,7 @@ function makeVariant(network, spec, options) {
       append(p.x, p.z);
       // Place checkpoints on the straight after the junction, avoiding stop lines.
       if (length >= nextCheckpoint && s >= 8 && s <= e.len - 8) {
-        checkpoints.push({ x: p.x, y: p.y, z: p.z, dx: e.dx, dz: e.dz, halfWidth: Math.max(halfWidth + 1, 2.4), height: 4, pathIndex: path.length - 1, distance: length });
+        checkpoints.push({ x: p.x, y: p.y, z: p.z, dx: e.dx, dz: e.dz, ...raceCheckpointDimensions(e, halfWidth), pathIndex: path.length - 1, distance: length });
         nextCheckpoint = length + 160;
       }
     }
@@ -112,7 +118,7 @@ function makeVariant(network, spec, options) {
   if (length < 500 || !checkpoints.length) return null;
   const [last, lastLane] = states[states.length - 1], finish = position(last, lastLane, spec.laps > 1 ? s0 : Math.max(0, last.len - 2));
   // Finish is a separate ordered occurrence, even if a preceding checkpoint is nearby.
-  checkpoints.push({ x: finish.x, y: finish.y, z: finish.z, dx: last.dx, dz: last.dz, halfWidth: Math.max(halfWidth + 1, 2.4), height: 4, pathIndex: path.length - 1, distance: length });
+  checkpoints.push({ x: finish.x, y: finish.y, z: finish.z, dx: last.dx, dz: last.dz, ...raceCheckpointDimensions(last, halfWidth), pathIndex: path.length - 1, distance: length });
   return { variantId: spec.id, laps: spec.laps, path, checkpoints, start, grid, routeEdges: states.map(s => s[0]), routeLanes: states.map(s => s[1]), length, playerHalfLength: halfLength, playerHalfWidth: halfWidth };
 }
 // Validation is independent of rendering and can be repeated before each start,
