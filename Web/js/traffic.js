@@ -1,3 +1,5 @@
+import { raceNavigationTarget, stepRacePilot } from './race-navigation.js';
+import { raceReportsOffence } from './race-enforcement.js';
 import { raceTargetSpeed, chooseRaceMove, raceOpponentEligible, makeRaceDriver, raceCornerSpeed, raceLongitudinalAcceleration } from './race-driver.js';
 import { TIER, XBOX } from './device-tier.js';
 import * as THREE from 'three/webgpu';
@@ -183,6 +185,7 @@ const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, cityClosures = null) {
   const group = new THREE.Group();
   group.name = 'TrafficAndPedestrians';
+  let raceEnforcement = false;
   let collisionListener = null;
   const citationListeners = new Set();
   const collisionEvent = { a: null, b: null, kind: 'vehicle', x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0, speed: 0 };
@@ -2183,6 +2186,12 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
   // side meets the curb (or SHOVE_REACH from its lane). Returns whether the curb stopped it
   function shove(v, dx, dz) {
     if (v.edge === TRAIL_EDGE) { trailRides.shove(v, dx, dz); return false; }
+    if (v.race?.checkpointDriven) {
+      const x = v.x + dx, z = v.z + dz;
+      if (!groundClear(x, z, Math.min(0.7, v.halfWidth), v._gy)) return true;
+      v.x = x; v.z = z;
+      return false;
+    }
     const along = dx * v.tx + dz * v.tz;
     if (v.conn) v.cs = clamp(v.cs + along, -v.half, v.conn.len - 0.01);
     else v.s = clamp(v.s + along, 0, v.edge.len - v.half);
@@ -2318,8 +2327,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
     // Vehicles without their own collision size & mass count as sedans
     body.halfL = v.halfL ?? 2.18;
     body.mass = v.mass ?? 1600;
-    body.vx = body.sin * v.speed + v.vx;
-    body.vz = body.cos * v.speed + v.vz;
+    const direction = v.race?.checkpointDriven && v.race.pilot?.reverseGear ? -1 : 1;
+    body.vx = body.sin * v.speed * direction + v.vx;
+    body.vz = body.cos * v.speed * direction + v.vz;
     body.angularVel = v.yawRate + v.yawVel;
   }
 
@@ -2620,7 +2630,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
     collisionStep++;
     impacted.length = 0;
     for (const v of vehicles) {
-      if (v.edge && !v.homing && (v.impactTime > 0 || Math.abs(v.yawVel) > 0.05 || v.vx * v.vx + v.vz * v.vz > 0.04)) {
+      if (v.edge && !v.homing && (v.race?.checkpointDriven || v.impactTime > 0 || Math.abs(v.yawVel) > 0.05 || v.vx * v.vx + v.vz * v.vz > 0.04)) {
         v.contactStep = collisionStep;
         impacted.push(v);
       }
@@ -3515,7 +3525,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
   function offence(kind, detail = null, worst = 0, seen = null, again = 2) {
     if (player.police) return;
     const when = KINDS[kind]?.stars ?? 'seen';
-    wanted.offence(kind, clock, { detail, worst, seen: when === 'always' || (when === 'seen' && (seen ?? policeNear())), again });
+    wanted.offence(kind, clock, { detail, worst, seen: raceReportsOffence(kind, raceEnforcement) || when === 'always' || (when === 'seen' && (seen ?? policeNear())), again });
     if (kind === 'crash' || kind === 'pedestrian') scene0 = { x: player.x, z: player.z, hurt: kind === 'pedestrian' || !!scene0?.hurt };
   }
   function trapPlace(v, c) {
@@ -4487,6 +4497,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
       v.prevX = v.x;
       v.prevZ = v.z;
       if (v.race?.locked) { v.speed = v.acc = v.vx = v.vz = v.yawVel = 0; continue; }
+      if (v.race?.checkpointDriven) { driveCheckpointRival(v, dt); knock(v, dt); projectRaceRival(v); pose(v, dt); continue; }
       if ((v.chase || v.homing) && homeIn(v, dt)) { chaseVertical(v, dt); pose(v, dt); continue; }
       if (v.ay != null) chaseVertical(v, dt);
       relateToPlayer(v);
@@ -4514,8 +4525,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
     for (const v of cars) if (v.race?.locked) {
       const lock = v.race.lock;
       v.s = lock.s; v.lane = lock.lane; v.dl = 0; v.yaw = lock.yaw;
+      v.x = lock.x; v.z = lock.z;
       v.speed = v.acc = v.vx = v.vz = v.yawVel = v.yawOffset = 0;
-      locate(v); pose(v, dt);
+      pose(v, dt);
     }
     riderCrowd.begin();
     rigDrawer.begin();
@@ -4760,6 +4772,70 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
     return bestD <= reach ? bestD : null;
   }
 
+  // Project only for traffic occupancy; it never changes the free-world pose.
+  function projectRaceRival(v, full = false) {
+    const route = v.race?.routeEdges || [];
+    const k = v.race?.projectionIndex ?? 0;
+    const candidates = full ? edges : route.slice(Math.max(0, k - 3), Math.min(route.length, k + 12));
+    let best = null, bestScore = Infinity;
+    for (const e of candidates) {
+      if (!e || e.closed || !e.lanes?.length) continue;
+      const raw = (v.x - e.sx) * e.dx + (v.z - e.sz) * e.dz;
+      const s = clamp(raw, 0, e.len);
+      for (let lane = 0; lane < e.lanes.length; lane++) {
+        const x = e.sx + e.dx * s + e.rx * e.lanes[lane], z = e.sz + e.dz * s + e.rz * e.lanes[lane];
+        const d = Math.hypot(v.x - x, v.z - z) + Math.max(0, -(e.dx * Math.sin(v.yaw) + e.dz * Math.cos(v.yaw))) * 5;
+        if (d < bestScore) { bestScore = d; best = { e, lane, s: full ? raw : s, x, z }; }
+      }
+    }
+    if (!best) return;
+    v.edge = best.e; v.lane = best.lane; v.s = best.s; v.conn = null; v.trail = null; v.commit = null;
+    const bx = best.e.sx + best.e.dx * best.s + best.e.rx * best.e.lanes[best.lane];
+    const bz = best.e.sz + best.e.dz * best.s + best.e.rz * best.e.lanes[best.lane];
+    v.dl = (v.z - bz) * best.e.dx - (v.x - bx) * best.e.dz;
+    v.tx = best.e.dx; v.tz = best.e.dz;
+    v.move = best.e.moves.find(m => !m.to.closed && m.out[v.lane] >= 0) || best.e.moves[0] || v.move;
+    if (!full) { const i = route.indexOf(best.e, Math.max(0, k - 3)); if (i >= 0) v.race.projectionIndex = i; }
+  }
+  function updateRaceTargets(racers, targets) {
+    for (let i = 0; i < (racers?.length || 0); i++) if (racers[i]?.race) {
+      const r = racers[i].race, next = targets?.[i] || null;
+      const count = next?.course?.checkpoints?.length || 0;
+      if (count && next.passed > 0 && next.passed % count === 0 && r.target?.passed !== next.passed) r.projectionIndex = 0;
+      r.target = next;
+    }
+  }
+  function driveCheckpointRival(v, dt) {
+    const goal = v.race.target;
+    if (!goal?.course || !goal.checkpoint) { v.speed = v.acc = 0; return; }
+    relateToPlayer(v);
+    v.impactTime = Math.max(0, v.impactTime - dt);
+    const nav = raceNavigationTarget(goal.course, goal.passed || 0, { x: v.x, y: v._gy, z: v.z }, v.speed);
+    if (!nav) { v.speed = v.acc = 0; return; }
+    let gap = Infinity, leadSpeed = 0;
+    const obstacles = [];
+    const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
+    for (const o of vehicles) {
+      if (o === v || !o.edge || Math.abs((o._gy ?? 0) - (v._gy ?? 0)) > 3) continue;
+      const dx = o.x - v.x, dz = o.z - v.z, along = dx * fx + dz * fz, side = Math.abs(dz * fx - dx * fz);
+      if (Math.hypot(dx, dz) < 45) obstacles.push({ x: o.x, y: o._gy, z: o.z, yaw: o.yaw, speed: o.speed, halfWidth: o.halfWidth, halfLength: o.halfL ?? o.half });
+      if (along > 0 && side < v.halfWidth + o.halfWidth + 0.5 && along - v.half - o.half < gap) { gap = along - v.half - o.half; leadSpeed = Math.max(0, o.speed * (Math.sin(o.yaw) * fx + Math.cos(o.yaw) * fz)); }
+    }
+    const sg = stillGap(v, 0), pg = playerGap(v, 0);
+    if (sg >= 0 && sg < gap) { gap = sg; leadSpeed = 0; }
+    if (pg > 0 && pg < gap) { gap = pg; leadSpeed = v.pSpeed; }
+    const next = stepRacePilot({ x: v.x, y: v._gy ?? groundHeight(v.x, v.z), z: v.z, yaw: v.yaw, speed: v.speed, halfWidth: v.halfWidth, halfLength: v.halfL ?? v.half, ...v.race.pilot }, nav, dt, {
+      topSpeed: v.impactTime > 0 ? 0 : vWant(v), obstacleGap: gap, obstacleSpeed: leadSpeed, obstacles,
+      isClear: (x, z, y) => groundClear(x, z, Math.min(0.7, v.halfWidth), y),
+    });
+    v.race.pilot = { reverseTime: next.reverseTime, recoverySide: next.recoverySide, reverseGear: next.reverseGear, avoidSide: next.avoidSide };
+    v.x = next.x; v.z = next.z; v.yaw = next.yaw; v.speed = next.speed; v.acc = next.acc; v.yawRate = next.yawRate;
+    const rawGround = groundHeight(v.x, v.z);
+    const roadGround = groundQuery?.(v.x, v.z, v._gy ?? rawGround);
+    v._gy = Number.isFinite(roadGround) ? roadGround : rawGround;
+    v.tx = Math.sin(v.yaw); v.tz = Math.cos(v.yaw); v.delta = clamp(v.yawRate * 0.5, -0.6, 0.6);
+  }
+
   // A plan is read-only and may include the current opponents for an atomic restart.
   function planRaceOpponents(course, { replaceCars = [] } = {}) {
     const grid = course?.grid, route = course?.routeEdges, lanes = course?.routeLanes;
@@ -4795,14 +4871,15 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
     selected.forEach((v, i) => {
       const g = course.grid[i];
       const originalDriver = v.driver, originalReaction = v.reaction;
-      v.race = { routeEdges: course.routeEdges, routeLanes: course.routeLanes, routeIndex: 0, laps: course.laps || 1, playerTopSpeed, locked: true, originalDriver, originalReaction, pace: 0.95 + Math.random() * 0.1 };
+      v.race = { routeEdges: course.routeEdges, routeLanes: course.routeLanes, routeIndex: 0, laps: course.laps || 1, playerTopSpeed, locked: true, checkpointDriven: true, originalDriver, originalReaction, pace: 0.95 + Math.random() * 0.1 };
       v.driver = makeRaceDriver(originalDriver);
       v.reaction = Math.min(v.reaction, 0.3);
       v.parked = false;
       v.pullUntil = 0; v.pullOff = 0; v.readyNode = null; v.stoppedAt = null;
       place(v, g.edge, g.lane, g.s);
       v.speed = 0;
-      v.race.lock = { s: v.s, lane: v.lane, yaw: v.yaw };
+      v._gy = Number.isFinite(g.y) ? g.y : groundHeight(v.x, v.z);
+      v.race.lock = { s: v.s, lane: v.lane, yaw: v.yaw, x: v.x, z: v.z };
     });
     return selected;
   }
@@ -4812,6 +4889,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
   function releaseRaceOpponents(racers) {
     for (const v of racers || []) if (v.race) {
       const race = v.race;
+      if (v.edge) projectRaceRival(v, true);
       v.driver = race.originalDriver; v.reaction = race.originalReaction;
       v.race = null;
       if (v.edge && !v.conn) v.move = chooseMove(v, false);
@@ -4844,6 +4922,10 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
     setNotice(fn) { onNotice = fn; },
     onCitation(listener) { citationListeners.add(listener); return () => citationListeners.delete(listener); },
     planRaceOpponents, startRaceOpponents, setRaceCountdown, releaseRaceOpponents,
+    updateRaceTargets, setRaceEnforcement(active) {
+      if (active && !raceEnforcement) { watch.speeding = false; watch.over = 0; }
+      raceEnforcement = !!active;
+    },
     // the static colliders near (x, z): fn(x, z, r) -> a list (controllers.js nearColliders), so a cruiser after the
     // player across the ground goes round the trees and poles (groundClear)
     setColliderQuery(fn) { colliderQuery = fn; },

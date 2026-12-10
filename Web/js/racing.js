@@ -7,8 +7,9 @@ import { raceVehicleFootprint } from './race-grid-lock.js';
 // Coordinates the race with the existing game. Course rules and lifecycle remain
 // independent of the renderer; traffic owns the opponent cars throughout.
 export function createRacing({ scene, controllerManager: cm, trafficSystem: traffic, cameraSystem,
-  mapSystem, groundHeight, teleport, showNotice, isSplitScreen, onStateChange = () => {} }) {
-  const view = createRaceView({ scene, cameraSystem, mapSystem });
+  mapSystem, groundHeight, teleport, showNotice, isSplitScreen, onStateChange = () => {},
+  buildCatalog = buildCourseCatalog, makeView = createRaceView }) {
+  const view = makeView({ scene, cameraSystem, mapSystem });
   let placing = false;
   let disposed = false;
   const context = () => ({
@@ -20,6 +21,7 @@ export function createRacing({ scene, controllerManager: cm, trafficSystem: traf
     lockOpponents: (cars, locked) => traffic.setRaceCountdown(cars, locked),
     releaseOpponents: cars => traffic.releaseRaceOpponents(cars),
     onEnd: ({ reason, silent, place }) => {
+      traffic.setRaceEnforcement(false);
       view.clear();
       onStateChange();
       if (silent) return;
@@ -54,7 +56,7 @@ export function createRacing({ scene, controllerManager: cm, trafficSystem: traf
     if (!isRaceCar(c.mode, c.vehicle)) { showNotice('Get in a car to race', 3); return false; }
     const vehicle = c.vehicle;
     const { halfLength, halfWidth } = raceVehicleFootprint(vehicle);
-    const catalog = buildCourseCatalog(traffic.network, { groundHeight, halfLength, halfWidth });
+    const catalog = buildCatalog(traffic.network, { groundHeight, halfLength, halfWidth });
     const plans = new Map();
     const course = selectCourse(catalog, session.lastCourseId, Math.random, candidate => {
       const start = candidate.start;
@@ -86,13 +88,31 @@ export function createRacing({ scene, controllerManager: cm, trafficSystem: traf
     } finally { placing = false; }
     traffic.resetPolice();
     session.begin({ course, vehicle, vehicleKey: cm.carLook, opponents });
+    syncTargets();
     showNotice(course.name + (course.laps > 1 ? ` · ${course.laps} laps` : ''), 3);
     view.update(session.snapshot());
     onStateChange();
     return true;
   }
 
-  function prePhysics(dt) { session.prePhysics(dt, context()); }
+  function syncTargets() {
+    const snapshot = session.snapshot();
+    traffic.setRaceEnforcement(snapshot?.state === 'racing');
+    if (!snapshot) return;
+    const { course } = snapshot;
+    traffic.updateRaceTargets(session.opponents, snapshot.opponents.map(racer => {
+      const { passed, finishedAt, disabled } = racer.progress;
+      if (finishedAt != null || disabled) return null;
+      return {
+        course, passed, checkpoint: getCheckpoint(course, passed),
+        previousCheckpoint: passed ? course.checkpoints[(passed - 1) % course.checkpoints.length] : course.start,
+      };
+    }));
+  }
+  function prePhysics(dt) {
+    session.prePhysics(dt, context());
+    syncTargets();
+  }
   function postPhysics(dt, time) {
     cm.holdRaceGrid();
     session.postPhysics(dt, time, context());

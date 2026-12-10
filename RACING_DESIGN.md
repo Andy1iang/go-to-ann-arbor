@@ -27,7 +27,7 @@ Races target approximately **2–3 minutes** of driving. They end when the playe
 - Show the next checkpoint prominently and a faint preview of the checkpoint after it.
 - A small arrow above the bottom control hints points directly toward the next checkpoint.
 - The minimap clearly highlights the race course.
-- Starting or restarting clears the existing police stars and pursuit. New pursuits can happen during the race; an actual citation cancels it.
+- Starting or restarting clears the existing police stars and pursuit once. After Go, actual race driving violations such as speeding and red lights are reported and can start a new pursuit; an actual citation cancels the race.
 - Map-click teleports and Teleport menu destination buttons both cancel the race.
 - Opening the full map does not pause or cancel the race.
 - Finishing reports the player's place. The player remains where they finished or cancelled.
@@ -121,7 +121,7 @@ Advance each checkpoint once per visit in the ordered sequence. For looped races
 
 Create two opponents from randomized ordinary NPC car models and paint colors. Keep existing collision shapes, terrain handling, and vehicle presentation. They must be actual moving cars that the player can collide with, rather than visual objects sliding along a route.
 
-Give these two cars a dedicated race acceleration and intersection driver. Their pace follows the player's car capabilities, independent of ordinary NPC cruising speed. They run red lights and stop signs, bypass normal intersection queues, use shorter following gaps, and overtake with room to return to their route. Keep obstacle braking, rail stops, and collision response. Apply this behavior only to the two race cars; leave all ambient traffic behavior unchanged.
+Each rival's sole driving objective is to cross its next uncollected checkpoint. Drive toward course waypoints leading to that arch and aim through its opening. If a rival misses an arch, turn back to collect it. Override ordinary lane-driving, intersection queues, siren yielding, parking, and incidental traffic goals for these two cars. Steer around physical obstacles and keep collision response. When a racing role ends, reconnect the car to ordinary NPC traffic.
 
 Tune their target pace relative to the player's car capabilities, route curvature, and current race gap. Allow modest, bounded pace adjustment so randomized fast cars do not make slower player cars unwinnable. Do not teleport opponents forward, skip their checkpoints, or grant physically impossible speed. Preserve opportunities to overtake and benefit from opponent mistakes.
 
